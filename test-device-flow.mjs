@@ -5,36 +5,39 @@ const uid='fictional-test-owner',email='fictional@example.invalid';
 let accountPassword='fictional-account-secret-83!',archivePassword='fictional-archive-passphrase-42!',salt=random(16);
 const records=[{id:crypto.randomUUID(),year:2006,month:0,type:'salary',value:1234.56}];
 let row={user_id:uid,crypto_version:1,revision:1,salt:b64(salt),...await seal(await derive(archivePassword,salt),uid,1,records)};
-let authenticated=false;
+let authenticated=false,remoteVersion='1.0.6',versionChecks=0,reads=0,reloads=0;
 globalThis.fetch=async (url,options)=>{
  const reply=(value,status=200)=>new Response(status===204?null:JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
+ if(String(url).includes('myincome-version-check')){versionChecks++;return new Response('<meta name="app-version" content="'+remoteVersion+'">',{status:200});}
+ url=String(url);
  if(url.includes('/auth/v1/token?grant_type=password')){
   const p=JSON.parse(options.body);if(p.email!==email||p.password!==accountPassword)return reply({error_code:'invalid_credentials'},400);
   authenticated=true;return reply({user:{id:uid,email},access_token:'fictional-token',refresh_token:'fictional-refresh',expires_at:Math.floor(Date.now()/1000)+3600});
  }
  if(url.includes('/auth/v1/logout')){authenticated=false;return reply(null,204);}
- if(url.includes('/rest/v1/myincome_vault')){assert(authenticated);assert.equal(options.headers.Authorization,'Bearer fictional-token');return reply([row]);}
+ if(url.includes('/rest/v1/myincome_vault')){reads++;assert(authenticated);assert.equal(options.headers.Authorization,'Bearer fictional-token');return reply([row]);}
  throw Error('Unexpected mocked route');
 };
 const storage=new Map();
 globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
 function node(){
- return {hidden:false,value:'',checked:false,disabled:false,required:false,open:false,children:[],dataset:{},style:{setProperty(){}},classList:{add(){},remove(){},toggle(){}},listeners:{},addEventListener(k,f){this.listeners[k]=f;},querySelector(){return node()},querySelectorAll(){return []},getAnimations(){return []},replaceChildren(){this.innerHTML=''},blur(){},close(){this.open=false},showModal(){this.open=true}};
+ return {hidden:false,value:'',checked:false,disabled:false,required:false,open:false,children:[],dataset:{},style:{setProperty(){}},classList:{add(){},remove(){},toggle(){}},attributes:{},setAttribute(name,value){this.attributes[name]=value;},getAttribute(name){return this.attributes[name]??null;},listeners:{},addEventListener(k,f){this.listeners[k]=f;},querySelector(){return node()},querySelectorAll(){return []},getAnimations(){return []},replaceChildren(){this.innerHTML=''},blur(){},close(){this.open=false},showModal(){this.open=true}};
 }
 const elements=new Map(),select=s=>{if(!elements.has(s))elements.set(s,node());return elements.get(s)};
 globalThis.document={documentElement:node(),querySelector:select,querySelectorAll:()=>[],getElementById:()=>null,listeners:{},addEventListener(k,f){this.listeners[k]=f;}};
-globalThis.window={addEventListener(){},scrollTo(){},scrollY:0};
+globalThis.window={listeners:{},addEventListener(k,f){this.listeners[k]=f;},scrollTo(){},scrollY:0};
+globalThis.location={href:'https://mock.invalid/myincome/',reload(){reloads++;}};
 globalThis.matchMedia=()=>({matches:true});globalThis.requestAnimationFrame=()=>0;
 globalThis.confirm=()=>true;globalThis.setInterval=()=>0;
 await import('./app.mjs');
 const get=id=>select('#'+id),submit=()=>get('unlock').listeners.submit({preventDefault(){}});
 const login=async(pass=accountPassword)=>{get('email').value=email;get('accountPassword').value=pass;await submit()};
-const archive=async(pass=archivePassword,remember=false)=>{get('password').value=pass;get('rememberDevice').checked=remember;await submit()};
+const archive=async(pass=archivePassword,remember=false)=>{get('password').value=pass;if(remember!== (get('rememberDevice').getAttribute('aria-checked')==='true'))get('rememberDevice').onclick();await submit()};
 const lock=()=>get('lock').onclick();
 const storageKey='myincome-trusted-device-v1:'+uid;
 const click=async id=>document.listeners.click({target:{closest:()=>({id,dataset:{}})}});
 const open=()=>assert.equal(get('app').hidden,false),locked=()=>assert.equal(get('app').hidden,true);
-await login();locked();assert.equal(get('vaultFields').hidden,false);assert.equal(get('rememberDevice').checked,false);
+await login();locked();assert.equal(get('vaultFields').hidden,false);assert.equal(get('rememberDevice').getAttribute('aria-checked'),'false');assert.equal(get('rememberDevice').disabled,false);get('rememberDevice').onclick();assert.equal(get('rememberDevice').getAttribute('aria-checked'),'true');get('rememberDevice').onclick();assert.equal(get('rememberDevice').getAttribute('aria-checked'),'false');
 await archive(archivePassword,true);open();assert(storage.has(storageKey));assert(!storage.get(storageKey).includes(archivePassword));assert(!storage.get(storageKey).includes(accountPassword));
 lock();locked();await login('wrong-account-password-zz');locked();assert.equal(get('vaultFields').hidden,true);
 await login();open();assert.equal(get('vaultFields').hidden,true);
@@ -50,3 +53,13 @@ await login();locked();assert.equal(get('vaultFields').hidden,false);await archi
 lock();storage.delete(storageKey);await login();locked();await archive(archivePassword,false);open();assert(!storage.has(storageKey));
 lock();accountPassword='short-password';await login();locked();assert.equal(get('rememberDevice').disabled,true);await archive(archivePassword,true);open();assert(!storage.has(storageKey));
 console.log('PASS: mocked full login flow, opt-in, repeated account-only login, wrong passwords, forget, corruption, account/vault rotation, device storage clearing, weak account restriction.');
+
+const event=(x,y)=>({touches:[{clientX:x,clientY:y}],target:{closest:()=>null},cancelable:true,preventDefault(){this.prevented=true;}});
+const touch=async (dx,dy)=>{window.listeners.touchstart(event(50,20));const move=event(50+dx,20+dy);window.listeners.touchmove(move);await window.listeners.touchend({});return move;};
+const beforeReads=reads,beforeVersions=versionChecks;
+await touch(0,40);assert.equal(reads,beforeReads);assert.equal(versionChecks,beforeVersions);
+await touch(110,25);assert.equal(reads,beforeReads);assert.equal(versionChecks,beforeVersions);
+await touch(0,110);assert.equal(reads,beforeReads+1);assert.equal(versionChecks,beforeVersions+1);assert.equal(get('pullIndicator').hidden,true);open();
+lock();let card=select('#lockscreen .lockcard');card.scrollHeight=300;card.clientHeight=300;card.scrollTop=0;let move=await touch(0,110);assert.equal(move.prevented,true);assert.equal(reads,beforeReads+1);locked();
+accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion='1.0.7';await touch(0,110);assert.equal(reloads,1);locked();
+console.log('PASS: pull threshold, horizontal gesture isolation, data and version refresh, locked screen no overscroll, and version-update reload');

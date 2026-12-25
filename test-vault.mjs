@@ -32,3 +32,12 @@ await assert.rejects(unwrapDeviceArchive({...envelope,version:2},uid,row.salt,de
 await assert.rejects(deriveDeviceKey('short',deviceSalt));
 assert.notEqual((await wrapDeviceArchive('fictional-long-passphrase',uid,row.salt,deviceSalt,deviceKey)).iv,envelope.iv);
 console.log('PASS: trusted-device envelope, repeat login, wrong account password, owner/salt/version/tamper rejection, unique IV, strong-password minimum and non-extractable runtime key');
+
+// Verify compatibility with an envelope produced by the 1.0.5 wrapKey API.
+const enc=new TextEncoder(),material=await crypto.subtle.importKey('raw',enc.encode(accountPassword),'PBKDF2',false,['deriveKey']);
+const legacyDevice=await crypto.subtle.deriveKey({name:'PBKDF2',salt:Uint8Array.from(atob(deviceSalt),c=>c.charCodeAt(0)),iterations:600000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['wrapKey']);
+const archiveMaterial=await crypto.subtle.importKey('raw',enc.encode('fictional-long-passphrase'),'PBKDF2',false,['deriveKey']);
+const legacyArchive=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},archiveMaterial,{name:'AES-GCM',length:256},true,['encrypt','decrypt']);
+const legacyIv=random(12),legacyWrapped=await crypto.subtle.wrapKey('raw',legacyArchive,legacyDevice,{name:'AES-GCM',iv:legacyIv,additionalData:enc.encode(JSON.stringify(['MyIncome:trusted-device:v1',uid,row.salt,deviceSalt])),tagLength:128});
+assert.deepEqual(await open(await unwrapDeviceArchive({version:1,archiveSalt:row.salt,deviceSalt,iv:b64(legacyIv),wrapped:b64(new Uint8Array(legacyWrapped))},uid,row.salt,deviceKey),uid,row),records);
+console.log('PASS: v1.0.5 envelope compatibility');

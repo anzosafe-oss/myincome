@@ -52,21 +52,23 @@ function fixedB64(value, bytes){
 }
 export async function deriveDeviceKey(accountPassword,deviceSalt){
  if(typeof accountPassword!=='string'||accountPassword.length<16)throw Error('Pentru memorare, parola contului trebuie să aibă minimum 16 caractere.');
- const salt=fixedB64(deviceSalt,16);
- const material=await crypto.subtle.importKey('raw',enc.encode(accountPassword),'PBKDF2',false,['deriveKey']);
- return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:ITERATIONS,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['wrapKey','unwrapKey']);
+ return derive(accountPassword,fixedB64(deviceSalt,16));
 }
 const deviceAad=(uid,archiveSalt,deviceSalt)=>enc.encode(JSON.stringify(['MyIncome:trusted-device:v1',uid,archiveSalt,deviceSalt]));
 export async function wrapDeviceArchive(archivePassword,uid,archiveSalt,deviceSalt,deviceKey){
  const exportable=await deriveArchiveKey(archivePassword,fixedB64(archiveSalt,16),true);
  fixedB64(deviceSalt,16);
  const iv=random(12);
- const wrapped=await crypto.subtle.wrapKey('raw',exportable,deviceKey,{name:'AES-GCM',iv,additionalData:deviceAad(uid,archiveSalt,deviceSalt),tagLength:128});
- return {version:1,archiveSalt,deviceSalt,iv:b64(iv),wrapped:b64(new Uint8Array(wrapped))};
+ const raw=new Uint8Array(await crypto.subtle.exportKey('raw',exportable));
+ try{
+  const wrapped=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:deviceAad(uid,archiveSalt,deviceSalt),tagLength:128},deviceKey,raw);
+  return {version:1,archiveSalt,deviceSalt,iv:b64(iv),wrapped:b64(new Uint8Array(wrapped))};
+ }finally{raw.fill(0);}
 }
 export async function unwrapDeviceArchive(record,uid,archiveSalt,deviceKey){
  if(!record||record.version!==1||record.archiveSalt!==archiveSalt)throw Error('Autorizare locală expirată.');
  fixedB64(archiveSalt,16);fixedB64(record.deviceSalt,16);
  const iv=fixedB64(record.iv,12),wrapped=fixedB64(record.wrapped,48);
- return crypto.subtle.unwrapKey('raw',wrapped,deviceKey,{name:'AES-GCM',iv,additionalData:deviceAad(uid,archiveSalt,record.deviceSalt),tagLength:128},{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+ const raw=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:deviceAad(uid,archiveSalt,record.deviceSalt),tagLength:128},deviceKey,wrapped));
+ try{if(raw.length!==32)throw Error('Cheie locală invalidă.');return await crypto.subtle.importKey('raw',raw,{name:'AES-GCM'},false,['encrypt','decrypt']);}finally{raw.fill(0);}
 }
