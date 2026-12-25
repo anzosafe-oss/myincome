@@ -9,3 +9,8 @@ await assert.rejects(open(wrong,uid,row)); await assert.rejects(open(key,'other'
 let changed=row.ciphertext[0]==='A'?'B':'A';await assert.rejects(open(key,uid,{...row,ciphertext:changed+row.ciphertext.slice(1)}));
 assert.deepEqual(await open(key,uid,{...await seal(key,uid,2,[]),revision:2,crypto_version:1}),[]);
 console.log('PASS: encrypted round-trip, unique IV, wrong key, wrong owner, revision/tamper rejection, empty vault');
+const {rotateArchive}=await import('./vault.mjs');
+const rotated=await rotateArchive(uid,row,'fictional-long-passphrase','new-fictional-passphrase-2');
+assert.equal(rotated.row.revision,2);assert.notEqual(rotated.row.salt,row.salt);assert.notEqual(rotated.row.ciphertext,row.ciphertext);assert.deepEqual(await open(rotated.key,uid,rotated.row),records);
+await assert.rejects(open(key,uid,rotated.row));await assert.rejects(rotateArchive(uid,row,'wrong-incorrect-passphrase','new-fictional-passphrase-2'));
+assert.deepEqual(await open(key,uid,row),records);console.log('PASS: password rotation preserves data; old key rejected by new vault; old backup remains readable with old key');
