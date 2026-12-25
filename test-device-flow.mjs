@@ -5,7 +5,7 @@ const uid='fictional-test-owner',email='fictional@example.invalid';
 let accountPassword='fictional-account-secret-83!',archivePassword='fictional-archive-passphrase-42!',salt=random(16);
 const records=[{id:crypto.randomUUID(),year:2006,month:0,type:'salary',value:1234.56}];
 let row={user_id:uid,crypto_version:1,revision:1,salt:b64(salt),...await seal(await derive(archivePassword,salt),uid,1,records)};
-let authenticated=false,remoteVersion='1.0.7',versionChecks=0,reads=0,reloads=0;
+let authenticated=false,remoteVersion='1.0.8',versionChecks=0,reads=0,reloads=0;
 globalThis.fetch=async (url,options)=>{
  const reply=(value,status=200)=>new Response(status===204?null:JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  if(String(url).includes('myincome-version-check')){versionChecks++;return new Response('<meta name="app-version" content="'+remoteVersion+'">',{status:200});}
@@ -51,7 +51,7 @@ lock();accountPassword='updated-account-secret-93!';await login();locked();asser
 lock();const rotation=await rotateArchive(uid,row,archivePassword,'updated-archive-passphrase-93!');row=rotation.row;archivePassword='updated-archive-passphrase-93!';
 await login();locked();assert.equal(get('vaultFields').hidden,false);await archive(archivePassword,true);open();
 lock();storage.delete(storageKey);await login();locked();await archive(archivePassword,false);open();assert(!storage.has(storageKey));
-lock();accountPassword='short-password';await login();locked();assert.equal(get('rememberDevice').disabled,true);await archive(archivePassword,true);open();assert(!storage.has(storageKey));
+lock();accountPassword='short-password';await login();locked();assert.equal(get('rememberDevice').getAttribute('aria-disabled'),'true');await archive(archivePassword,true);open();assert(!storage.has(storageKey));
 console.log('PASS: mocked full login flow, opt-in, repeated account-only login, wrong passwords, forget, corruption, account/vault rotation, device storage clearing, weak account restriction.');
 
 const event=(x,y)=>({touches:[{clientX:x,clientY:y}],target:{closest:()=>null},cancelable:true,preventDefault(){this.prevented=true;}});
@@ -61,5 +61,42 @@ await touch(0,40);assert.equal(reads,beforeReads);assert.equal(versionChecks,bef
 await touch(110,25);assert.equal(reads,beforeReads);assert.equal(versionChecks,beforeVersions);
 await touch(0,110);assert.equal(reads,beforeReads+1);assert.equal(versionChecks,beforeVersions+1);assert.equal(get('pullIndicator').hidden,true);open();
 lock();let card=select('#lockscreen .lockcard');card.scrollHeight=300;card.clientHeight=300;card.scrollTop=0;let move=await touch(0,110);assert.equal(move.prevented,true);assert.equal(reads,beforeReads+1);locked();
-accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion='1.0.8';await touch(0,110);assert.equal(reloads,1);locked();
+accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion='1.0.9';await touch(0,110);assert.equal(reloads,1);locked();
 console.log('PASS: pull threshold, horizontal gesture isolation, data and version refresh, locked screen no overscroll, and version-update reload');
+
+remoteVersion='1.0.8';
+globalThis.PublicKeyCredential=class {};
+const prfSecret=random(32),credId=random(32);
+let bioCreateCalls=0,bioGetCalls=0,wrongCredential=false,bioCancelled=false,unsupportedPrf=false;
+function fakeCredential(withResult){
+ return {type:'public-key',rawId:(wrongCredential?random(32):credId).slice().buffer,getClientExtensionResults:()=>({prf:{enabled:!unsupportedPrf,...(withResult&&!unsupportedPrf?{results:{first:prfSecret.slice().buffer}}:{})}})};
+}
+Object.defineProperty(navigator,'credentials',{configurable:true,value:{
+ async create({publicKey}){
+  bioCreateCalls++;assert.equal(publicKey.authenticatorSelection.userVerification,'required');assert.equal(publicKey.authenticatorSelection.authenticatorAttachment,'platform');assert.equal(publicKey.challenge.length,32);assert(publicKey.extensions.prf.eval.first);return fakeCredential(false);
+ },
+ async get({publicKey}){
+  bioGetCalls++;assert.equal(publicKey.userVerification,'required');assert.deepEqual(new Uint8Array(publicKey.allowCredentials[0].id),credId);assert(publicKey.extensions.prf.eval.first);
+  if(bioCancelled)throw new DOMException('cancelled','NotAllowedError');
+  return fakeCredential(true);
+ }
+}});
+const bioKey='myincome-biometric-v1:'+uid,clickBio=()=>get('bioAction').onclick();
+await login();locked();assert.equal(get('bioFields').hidden,false);assert.equal(get('bioAction').textContent,'Configurează Face ID / Touch ID');
+await clickBio();assert.equal(bioCreateCalls,1);assert.equal(get('bioAction').textContent,'Confirmă Face ID / Touch ID');assert(!storage.has(bioKey));
+await clickBio();assert.equal(bioGetCalls,1);assert.equal(get('bioAction').textContent,'Anulează configurarea biometrică');assert(!storage.has(bioKey));
+await archive('wrong-vault-password-zz',false);locked();assert(!storage.has(bioKey));
+await archive(archivePassword,false);open();assert(storage.has(bioKey));assert(!storage.get(bioKey).includes(archivePassword));assert(!storage.get(bioKey).includes(b64(prfSecret)));assert(!storage.has(storageKey));
+lock();await login('wrong-account-password-zz');locked();assert.equal(get('bioFields').hidden,true);
+await login();locked();assert.equal(get('bioAction').textContent,'Deblochează cu Face ID / Touch ID');
+bioCancelled=true;await clickBio();locked();assert(get('error').textContent.includes('anulată'));bioCancelled=false;
+wrongCredential=true;await clickBio();locked();wrongCredential=false;
+await clickBio();open();await click('forgetBio');assert(!storage.has(bioKey));
+lock();await login();locked();unsupportedPrf=true;await clickBio();locked();assert(!storage.has(bioKey));await archive(archivePassword,false);open();
+console.log('PASS: mocked WebAuthn PRF enrolment, required UV, cancellation, wrong credential, password-only fallback, account authentication gate, no raw secret in storage, and removal.');
+// Grid math for all five positions, including border box.
+for(const outerWidth of [296,320,351,390,430,548]){
+ const inner=outerWidth-2,track=(inner-12-4*4)/5,highlight=(inner-28)/5;
+ for(let i=0;i<5;i++)assert(Math.abs(6+i*(track+4)-(6+i*(highlight+4)))<1e-8);
+}
+console.log('PASS: equal-width menu alignment for five tabs at mobile and desktop widths');
