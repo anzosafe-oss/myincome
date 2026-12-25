@@ -27,3 +27,17 @@ export async function open(key,uid,row){
  const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:aad(uid,row.revision),tagLength:128},key,unb64(row.ciphertext));
  const payload=JSON.parse(dec.decode(bytes)); if(payload.version!==1)throw Error('Versiune necunoscută.'); return valid(payload.records);
 }
+// Re-encrypt the latest authenticated archive under a fresh salt and key.
+// This does not mutate the existing row. The caller must commit with a revision check.
+export async function rotateArchive(uid,row,currentPass,newPass){
+ if(currentPass===newPass)throw Error('Alege o parolă diferită.');
+ const currentKey=await derive(currentPass,unb64(row.salt));
+ let records;try{records=await open(currentKey,uid,row)}catch{throw Error('Parola actuală a arhivei este incorectă.');}
+ const salt=random(16),key=await derive(newPass,salt),revision=row.revision+1;
+ if(!Number.isSafeInteger(revision))throw Error('Revizie invalidă.');
+ const encrypted=await seal(key,uid,revision,records);
+ const candidate={...row,...encrypted,salt:b64(salt),revision};
+ // Verify the exact candidate before the server-side compare-and-swap.
+ await open(key,uid,candidate);
+ return {key,records,row:candidate};
+}
