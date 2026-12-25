@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const app=readFileSync(new URL('./app.mjs',import.meta.url),'utf8');
+const svg=readFileSync(new URL('./settings.svg',import.meta.url),'utf8');
+const icon=app.match(/settings:'([^']+)'/)[1];
+assert(svg.includes(icon),'The in-app and standalone settings SVG must match');
+assert(svg.includes('viewBox="0 0 24 24"')&&svg.includes('stroke="currentColor"')&&svg.includes('stroke-width="1.7"'));
+assert(svg.includes('<circle cx="12" cy="12" r="3.15"/>'));
+const outer=icon.match(/<path d="([^"]+)"/)[1];
+assert.equal((outer.match(/A7\.7 7\.7/g)||[]).length,6);
+assert.equal((outer.match(/L/g)||[]).length,18);
+console.log('PASS: shared settings SVG, centred ring, six identical teeth and theme-adaptive vector stroke');
