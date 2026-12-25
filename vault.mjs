@@ -3,11 +3,12 @@ export const ITERATIONS=600000;
 export const b64 = a => {let s=''; for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192)); return btoa(s);};
 export const unb64 = s => Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 export const random = n => crypto.getRandomValues(new Uint8Array(n));
-export async function derive(passphrase,salt){
+async function deriveArchiveKey(passphrase,salt,extractable=false){
  if(typeof passphrase!=='string'||passphrase.length<16||salt.length!==16) throw Error('Parola arhivei trebuie să aibă minimum 16 caractere.');
  const material=await crypto.subtle.importKey('raw',enc.encode(passphrase),'PBKDF2',false,['deriveKey']);
- return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:ITERATIONS,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:ITERATIONS,hash:'SHA-256'},material,{name:'AES-GCM',length:256},extractable,['encrypt','decrypt']);
 }
+export const derive=(passphrase,salt)=>deriveArchiveKey(passphrase,salt);
 const aad=(uid,rev)=>enc.encode(`MyIncome:v1:${uid}:${rev}`);
 export async function seal(key,uid,revision,records){
  const iv=random(12);
@@ -40,4 +41,32 @@ export async function rotateArchive(uid,row,currentPass,newPass){
  // Verify the exact candidate before the server-side compare-and-swap.
  await open(key,uid,candidate);
  return {key,records,row:candidate};
+}
+
+/* Trusted device: password-protected local envelope, never a plaintext key or password. */
+function fixedB64(value, bytes){
+ if(typeof value!=='string'||value.length!==4*Math.ceil(bytes/3))throw Error('Format local invalid.');
+ const decoded=unb64(value);
+ if(decoded.length!==bytes||b64(decoded)!==value)throw Error('Format local invalid.');
+ return decoded;
+}
+export async function deriveDeviceKey(accountPassword,deviceSalt){
+ if(typeof accountPassword!=='string'||accountPassword.length<16)throw Error('Pentru memorare, parola contului trebuie să aibă minimum 16 caractere.');
+ const salt=fixedB64(deviceSalt,16);
+ const material=await crypto.subtle.importKey('raw',enc.encode(accountPassword),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:ITERATIONS,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['wrapKey','unwrapKey']);
+}
+const deviceAad=(uid,archiveSalt,deviceSalt)=>enc.encode(JSON.stringify(['MyIncome:trusted-device:v1',uid,archiveSalt,deviceSalt]));
+export async function wrapDeviceArchive(archivePassword,uid,archiveSalt,deviceSalt,deviceKey){
+ const exportable=await deriveArchiveKey(archivePassword,fixedB64(archiveSalt,16),true);
+ fixedB64(deviceSalt,16);
+ const iv=random(12);
+ const wrapped=await crypto.subtle.wrapKey('raw',exportable,deviceKey,{name:'AES-GCM',iv,additionalData:deviceAad(uid,archiveSalt,deviceSalt),tagLength:128});
+ return {version:1,archiveSalt,deviceSalt,iv:b64(iv),wrapped:b64(new Uint8Array(wrapped))};
+}
+export async function unwrapDeviceArchive(record,uid,archiveSalt,deviceKey){
+ if(!record||record.version!==1||record.archiveSalt!==archiveSalt)throw Error('Autorizare locală expirată.');
+ fixedB64(archiveSalt,16);fixedB64(record.deviceSalt,16);
+ const iv=fixedB64(record.iv,12),wrapped=fixedB64(record.wrapped,48);
+ return crypto.subtle.unwrapKey('raw',wrapped,deviceKey,{name:'AES-GCM',iv,additionalData:deviceAad(uid,archiveSalt,record.deviceSalt),tagLength:128},{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
