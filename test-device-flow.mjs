@@ -5,7 +5,7 @@ const uid='fictional-test-owner',email='fictional@example.invalid';
 let accountPassword='fictional-account-secret-83!',archivePassword='fictional-archive-passphrase-42!',salt=random(16);
 const records=[{id:crypto.randomUUID(),year:2006,month:0,type:'salary',value:1234.56}];
 let row={user_id:uid,crypto_version:1,revision:1,salt:b64(salt),...await seal(await derive(archivePassword,salt),uid,1,records)};
-let authenticated=false,remoteVersion='1.0.9',versionChecks=0,reads=0,reloads=0;
+let authenticated=false,remoteVersion='1.0.10',versionChecks=0,reads=0,reloads=0;
 globalThis.fetch=async (url,options)=>{
  const reply=(value,status=200)=>new Response(status===204?null:JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  if(String(url).includes('myincome-version-check')){versionChecks++;return new Response('<meta name="app-version" content="'+remoteVersion+'">',{status:200});}
@@ -64,7 +64,7 @@ lock();let card=select('#lockscreen .lockcard');card.scrollHeight=300;card.clien
 accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion='1.1.0';await touch(0,110);assert.equal(reloads,1);locked();
 console.log('PASS: pull threshold, horizontal gesture isolation, data and version refresh, locked screen no overscroll, and version-update reload');
 
-remoteVersion='1.0.9';
+remoteVersion='1.0.10';
 globalThis.PublicKeyCredential=class {};
 const prfSecret=random(32),credId=random(32);
 let bioCreateCalls=0,bioGetCalls=0,wrongCredential=false,bioCancelled=false,unsupportedPrf=false;
