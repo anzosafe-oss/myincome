@@ -12,3 +12,14 @@ function path(uid){return '/rest/v1/myincome_vault?user_id=eq.'+encodeURICompone
 export async function read(uid){const rows=await request(path(uid)+'&select=user_id,salt,iv,ciphertext,revision,crypto_version',{},await token());if(!Array.isArray(rows)||rows.length>1)throw Error('Răspuns invalid.');return rows[0]||null;}
 export async function insert(row){const rows=await request('/rest/v1/myincome_vault',{method:'POST',headers:{Prefer:'return=representation'},body:row},await token());if(rows?.length!==1)throw Error('Arhiva nu a fost creată.');return rows[0];}
 export async function update(uid,rev,row){const rows=await request(path(uid)+'&revision=eq.'+rev,{method:'PATCH',headers:{Prefer:'return=representation'},body:row},await token());if(rows?.length!==1)throw Error('Arhiva s-a schimbat pe alt dispozitiv. Apasă actualizează și reîncearcă.');return rows[0];}
+// The current account password is verified by a fresh Auth sign-in, never by the vault.
+export async function changeAccountPassword(currentPassword,newPassword){
+ if(!session?.user?.email||!session?.user?.id)throw Error('Autentifică-te din nou.');
+ const email=session.user.email,uid=session.user.id,g=generation;
+ let fresh;try{fresh=await request('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password:currentPassword}})}catch{throw Error('Parola actuală a contului este incorectă sau autentificarea nu este disponibilă.');}
+ if(g!==generation||fresh.user?.id!==uid||!fresh.access_token)throw Error('Sesiune schimbată.');
+ const oldToken=session.access_token;session=fresh;
+ try{await request('/auth/v1/user',{method:'PUT',body:{password:newPassword,current_password:currentPassword}},fresh.access_token);}
+ catch(e){throw Error('Parola contului nu a putut fi schimbată. Verifică cerințele Supabase și încearcă din nou.');}
+ finally{if(oldToken&&oldToken!==fresh.access_token)try{await request('/auth/v1/logout?scope=local',{method:'POST'},oldToken)}catch{}}
+}
