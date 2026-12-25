@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {derive,random,b64,seal,open} from './vault.mjs';
+const uid='fictional-test-owner',salt=random(16),key=await derive('fictional-long-passphrase',salt),wrong=await derive('different-long-passphrase',salt);
+const records=[{id:crypto.randomUUID(),year:2006,month:0,type:'salary',value:1234.56}];
+const row={...await seal(key,uid,1,records),crypto_version:1,revision:1,salt:b64(salt)};
+assert.deepEqual(await open(key,uid,row),records); assert(!row.ciphertext.includes('1234.56'));
+assert.notEqual((await seal(key,uid,1,records)).iv,row.iv);
+await assert.rejects(open(wrong,uid,row)); await assert.rejects(open(key,'other',row)); await assert.rejects(open(key,uid,{...row,revision:2}));
+let changed=row.ciphertext[0]==='A'?'B':'A';await assert.rejects(open(key,uid,{...row,ciphertext:changed+row.ciphertext.slice(1)}));
+assert.deepEqual(await open(key,uid,{...await seal(key,uid,2,[]),revision:2,crypto_version:1}),[]);
+console.log('PASS: encrypted round-trip, unique IV, wrong key, wrong owner, revision/tamper rejection, empty vault');
