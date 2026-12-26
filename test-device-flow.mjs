@@ -5,7 +5,7 @@ const uid='fictional-test-owner',email='fictional@example.invalid';
 let accountPassword='fictional-account-secret-83!',archivePassword='fictional-archive-passphrase-42!',salt=random(16);
 const records=[{id:crypto.randomUUID(),year:2006,month:0,type:'salary',value:1234.56}];
 let row={user_id:uid,crypto_version:1,revision:1,salt:b64(salt),...await seal(await derive(archivePassword,salt),uid,1,records)};
-let authenticated=false,remoteVersion='1.1.0',versionChecks=0,reads=0,reloads=0;
+let forceConflict=false,authenticated=false,remoteVersion='1.1.1',versionChecks=0,reads=0,reloads=0;
 globalThis.fetch=async (url,options)=>{
  const reply=(value,status=200)=>new Response(status===204?null:JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  if(String(url).includes('myincome-version-check')){versionChecks++;return new Response('<meta name="app-version" content="'+remoteVersion+'">',{status:200});}
@@ -15,7 +15,7 @@ globalThis.fetch=async (url,options)=>{
   authenticated=true;return reply({user:{id:uid,email},access_token:'fictional-token',refresh_token:'fictional-refresh',expires_at:Math.floor(Date.now()/1000)+3600});
  }
  if(url.includes('/auth/v1/logout')){authenticated=false;return reply(null,204);}
- if(url.includes('/rest/v1/myincome_vault')){reads++;assert(authenticated);assert.equal(options.headers.Authorization,'Bearer fictional-token');if(options.method==='PATCH'){assert(url.includes('revision=eq.'+row.revision));row={...row,...JSON.parse(options.body)};}return reply([row]);}
+ if(url.includes('/rest/v1/myincome_vault')){reads++;assert(authenticated);assert.equal(options.headers.Authorization,'Bearer fictional-token');if(options.method==='PATCH'){if(forceConflict)return reply([]);assert(url.includes('revision=eq.'+row.revision));row={...row,...JSON.parse(options.body)};}return reply([row]);}
  throw Error('Unexpected mocked route');
 };
 const storage=new Map();
@@ -61,10 +61,10 @@ await touch(0,40);assert.equal(reads,beforeReads);assert.equal(versionChecks,bef
 await touch(110,25);assert.equal(reads,beforeReads);assert.equal(versionChecks,beforeVersions);
 await touch(0,110);assert.equal(reads,beforeReads+1);assert.equal(versionChecks,beforeVersions+1);assert.equal(get('pullIndicator').hidden,true);open();
 lock();let card=select('#lockscreen .lockcard');card.scrollHeight=300;card.clientHeight=300;card.scrollTop=0;let move=await touch(0,110);assert.equal(move.prevented,true);assert.equal(reads,beforeReads+1);locked();
-accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion='1.1.1';await touch(0,110);assert.equal(reloads,1);locked();
+accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion='1.1.2';await touch(0,110);assert.equal(reloads,1);locked();
 console.log('PASS: pull threshold, horizontal gesture isolation, data and version refresh, locked screen no overscroll, and version-update reload');
 
-remoteVersion='1.1.0';
+remoteVersion='1.1.1';
 globalThis.PublicKeyCredential=class {};
 const prfSecret=random(32),credId=random(32);
 let bioCreateCalls=0,bioGetCalls=0,wrongCredential=false,bioCancelled=false,unsupportedPrf=false;
@@ -102,26 +102,25 @@ for(const outerWidth of [296,320,351,390,430,548]){
 console.log('PASS: equal-width menu alignment for five tabs at mobile and desktop widths');
 
 const action=(id,dataset={})=>document.listeners.click({target:{closest:()=>({id,dataset})}});
-await action('',{tab:'add'});assert(get('main').innerHTML.includes('Avans'));assert(get('main').innerHTML.includes('Lichidare'));
-const form=get('addform');form.id='addform';form.reportValidity=()=>true;
-form.elements={year:{value:'2006'},month:{value:'1'},type:{value:'salary'},value:{value:''},note:{value:'',disabled:true}};
+await action('',{tab:'add'});assert(get('main').innerHTML.includes('Avans'));assert(get('main').innerHTML.includes('Lichidare'));assert(!get('main').innerHTML.includes('name="type"'));
+const form=get('addform');form.id='addform';form.dataset.mode='add';form.reportValidity=()=>true;
+const kinds=['salary','advance','settlement','prime','bonus','vouchers','other'];
+const resetForm=(month=3)=>{form.dataset.mode='add';form.elements={year:{value:'2006'},month:{value:String(month)}};for(const k of kinds)form.elements['amount_'+k]={value:''};for(const k of ['prime','bonus'])form.elements['note_'+k]={value:''};};
 globalThis.FormData=class {constructor(f){this.form=f;}get(k){const e=this.form.elements[k];return e&&!e.disabled?e.value:null;}};
-const selectType=kind=>{form.elements.type.value=kind;document.listeners.change({target:{name:'type',form}})};
-const saveRecord=async(kind,value,note='')=>{selectType(kind);form.elements.value.value=String(value);form.elements.note.value=note;await action('saveIncome');};
-selectType('advance');assert(get('incomeNoteField').hidden);assert(!get('salaryPartHint').hidden);
-await saveRecord('advance',1000);await saveRecord('settlement',2000);
-selectType('prime');assert(!get('incomeNoteField').hidden);assert(get('salaryPartHint').hidden);
-const noteText='Primă de proiect <script>test</script> & detalii';
-await saveRecord('prime',300,noteText);await saveRecord('bonus',200,'Performanță');
-let decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);
-assert.equal(decoded.filter(d=>d.type==='salary').reduce((n,d)=>n+Math.round(d.value*100),0)/100,4234.56);
-assert.equal(decoded.find(d=>d.salaryPart==='advance').value,1000);assert.equal(decoded.find(d=>d.salaryPart==='settlement').value,2000);assert.equal(decoded.find(d=>d.type==='prime').note,noteText);assert(!row.ciphertext.includes('Performanță'));
-await action('',{tab:'home'});assert(get('main').innerHTML.includes(new Intl.NumberFormat('ro-RO',{maximumFractionDigits:2}).format(4234.56)));
-await action('',{tab:'history'});assert(get('main').innerHTML.includes('Avans'));assert(get('main').innerHTML.includes('Lichidare'));assert(get('main').innerHTML.includes('&lt;script&gt;test&lt;/script&gt; &amp; detalii'));assert(!get('main').innerHTML.includes('<script>test</script>'));
-document.listeners.change({target:{id:'historyType',value:'advance'}});assert(get('main').innerHTML.includes('Tranzacții · 1'));
-document.listeners.change({target:{id:'historyType',value:'salary'}});assert(get('main').innerHTML.includes('Tranzacții · 3'));
-document.listeners.change({target:{id:'historyType',value:'all'}});
-const primeId=decoded.find(d=>d.type==='prime').id;await action('',{edit:primeId});assert.equal(select('#addform [name=note]').value,noteText);
-await saveRecord('prime',350,'Descriere schimbată');decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.find(d=>d.id===primeId).note,'Descriere schimbată');
-await action('',{tab:'history'});await action('',{edit:primeId});await saveRecord('prime',350,'');decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.find(d=>d.id===primeId).note,undefined);
-console.log('PASS: add/edit split salary and reward notes, monthly category grouping, history filters, encrypted storage, and escaped text.');
+const save=async()=>await document.listeners.submit({target:form,preventDefault(){}});
+resetForm();form.elements.amount_salary.value='5000';await save();
+let decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,2);
+resetForm();form.elements.amount_prime.value='400';form.elements.note_prime.value='Primă proiect';await save();
+decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,3);assert.equal(decoded.find(d=>d.month===3&&d.type==='salary').value,5000);assert.equal(decoded.find(d=>d.month===3&&d.type==='prime').note,'Primă proiect');assert(get('main').innerHTML.includes('data-saved-kind="salary"'));
+resetForm(4);form.elements.amount_advance.value='2000';form.elements.amount_settlement.value='3000';form.elements.amount_bonus.value='500';form.elements.note_bonus.value='Performanță <test>';await save();
+decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,6);assert.equal(decoded.filter(d=>d.month===4&&d.type==='salary').reduce((n,d)=>n+d.value,0),5000);assert.equal(decoded.find(d=>d.type==='bonus').note,'Performanță <test>');assert(!row.ciphertext.includes('Performanță'));
+const rev=row.revision;resetForm(4);form.elements.note_prime.value='Fără sumă';await save();assert.equal(row.revision,rev);resetForm(4);await save();assert.equal(row.revision,rev);
+resetForm();await action('',{tab:'history'});assert(get('main').innerHTML.includes('Tranzacții · 6'));assert(get('main').innerHTML.includes('Performanță &lt;test&gt;'));
+const primeId=decoded.find(d=>d.type==='prime').id;await action('',{edit:primeId});assert(get('main').innerHTML.includes('Modifică venit'));assert(get('main').innerHTML.includes('Primă proiect'));
+form.dataset.mode='edit';form.elements={year:{value:'2006'},month:{value:'3'},type:{value:'prime'},value:{value:'450'},note:{value:'Updated'}};await save();
+decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,6);assert.equal(decoded.find(d=>d.id===primeId).value,450);assert.equal(decoded.find(d=>d.month===3&&d.type==='salary').value,5000);assert(get('main').innerHTML.includes('Tranzacții · 6'));
+console.log('PASS: independent sequential April salary and prime, batch May, encrypted notes, blank and invalid input, targeted edit preserves other records, month totals and history.');
+
+await action('',{tab:'add'});resetForm(4);form.elements.amount_other.value='90';forceConflict=true;
+const beforeConflict=row.revision;await save();assert.equal(row.revision,beforeConflict);assert.equal(form.elements.amount_other.value,'90');assert(get('toast').textContent.includes('alt dispozitiv'));
+forceConflict=false;await save();decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,7);assert.equal(decoded.find(d=>d.type==='other').value,90);console.log('PASS: revision conflict rejects overwrite and preserves unsaved input for retry.');
