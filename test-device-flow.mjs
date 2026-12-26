@@ -1,11 +1,15 @@
 
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {derive,random,b64,seal,rotateArchive,open as openVault,unb64} from './vault.mjs';
 const uid='fictional-test-owner',email='fictional@example.invalid';
 let accountPassword='fictional-account-secret-83!',archivePassword='fictional-archive-passphrase-42!',salt=random(16);
 const records=[{id:crypto.randomUUID(),year:2006,month:0,type:'salary',value:1234.56}];
 let row={user_id:uid,crypto_version:1,revision:1,salt:b64(salt),...await seal(await derive(archivePassword,salt),uid,1,records)};
-let forceConflict=false,authenticated=false,remoteVersion='1.1.2',versionChecks=0,reads=0,reloads=0;
+const indexHtml=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+const appVersion=indexHtml.match(/<meta name="app-version" content="([^"]+)">/)[1];
+const [major,minor,patch]=appVersion.split('.').map(Number);
+let forceConflict=false,authenticated=false,remoteVersion=appVersion,versionChecks=0,reads=0,reloads=0;
 globalThis.fetch=async (url,options)=>{
  const reply=(value,status=200)=>new Response(status===204?null:JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  if(String(url).includes('myincome-version-check')){versionChecks++;return new Response('<meta name="app-version" content="'+remoteVersion+'">',{status:200});}
@@ -61,10 +65,10 @@ await touch(0,40);assert.equal(reads,beforeReads);assert.equal(versionChecks,bef
 await touch(110,25);assert.equal(reads,beforeReads);assert.equal(versionChecks,beforeVersions);
 await touch(0,110);assert.equal(reads,beforeReads+1);assert.equal(versionChecks,beforeVersions+1);assert.equal(get('pullIndicator').hidden,true);open();
 lock();let card=select('#lockscreen .lockcard');card.scrollHeight=300;card.clientHeight=300;card.scrollTop=0;let move=await touch(0,110);assert.equal(move.prevented,true);assert.equal(reads,beforeReads+1);locked();
-accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion='1.1.3';await touch(0,110);assert.equal(reloads,1);locked();
+accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion=[major,minor,patch+1].join('.');await touch(0,110);assert.equal(reloads,1);locked();
 console.log('PASS: pull threshold, horizontal gesture isolation, data and version refresh, locked screen no overscroll, and version-update reload');
 
-remoteVersion='1.1.2';
+remoteVersion=appVersion;
 globalThis.PublicKeyCredential=class {};
 const prfSecret=random(32),credId=random(32);
 let bioCreateCalls=0,bioGetCalls=0,wrongCredential=false,bioCancelled=false,unsupportedPrf=false;
@@ -116,6 +120,11 @@ resetForm(4);form.elements.amount_advance.value='2000';form.elements.amount_sett
 decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,6);assert.equal(decoded.filter(d=>d.month===4&&d.type==='salary').reduce((n,d)=>n+d.value,0),5000);assert.equal(decoded.find(d=>d.type==='bonus').note,'Performanță <test>');assert(!row.ciphertext.includes('Performanță'));
 const rev=row.revision;resetForm(4);form.elements.note_prime.value='Fără sumă';await save();assert.equal(row.revision,rev);resetForm(4);await save();assert.equal(row.revision,rev);
 resetForm();await action('',{tab:'history'});assert(get('main').innerHTML.includes('Tranzacții · 6'));assert(get('main').innerHTML.includes('Performanță &lt;test&gt;'));
+const historyActions=Array.from(get('main').innerHTML.matchAll(/<td><div class="row-actions">([^<]*(?:<button[^>]+>[^<]+<\/button>){2})<\/div><\/td>/g));
+assert.equal(historyActions.length,6);
+for(const [,actions] of historyActions){
+ assert.match(actions,/data-edit="([^"]+)">Modifică<\/button><button[^>]+data-delete="\1">Șterge<\/button>/);
+}
 const primeId=decoded.find(d=>d.type==='prime').id;await action('',{edit:primeId});assert(get('main').innerHTML.includes('Modifică venit'));assert(get('main').innerHTML.includes('Primă proiect'));
 form.dataset.mode='edit';form.elements={year:{value:'2006'},month:{value:'3'},type:{value:'prime'},value:{value:'450'},note:{value:'Updated'}};await save();
 decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,6);assert.equal(decoded.find(d=>d.id===primeId).value,450);assert.equal(decoded.find(d=>d.month===3&&d.type==='salary').value,5000);assert(get('main').innerHTML.includes('Tranzacții · 6'));
