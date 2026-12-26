@@ -107,6 +107,10 @@ console.log('PASS: equal-width menu alignment for five tabs at mobile and deskto
 
 const action=(id,dataset={})=>document.listeners.click({target:{closest:()=>({id,dataset})}});
 await action('',{tab:'add'});assert(get('main').innerHTML.includes('Avans'));assert(get('main').innerHTML.includes('Lichidare'));assert(!get('main').innerHTML.includes('name="type"'));
+const primeOptions=get('main').innerHTML.match(/<select name="note_prime">(.*?)<\/select>/)[1];
+assert.deepEqual([...primeOptions.matchAll(/<option value="([^"]+)"/g)].map(([,value])=>value),
+ ['Paște','Concediu','Sf. Maria','Crăciun','Altele']);
+assert.match(get('main').innerHTML,/<textarea name="note_bonus"/);
 const form=get('addform');form.id='addform';form.dataset.mode='add';form.reportValidity=()=>true;
 const kinds=['salary','advance','settlement','prime','bonus','vouchers','other'];
 const resetForm=(month=3)=>{form.dataset.mode='add';form.elements={year:{value:'2006'},month:{value:String(month)}};for(const k of kinds)form.elements['amount_'+k]={value:''};for(const k of ['prime','bonus'])form.elements['note_'+k]={value:''};};
@@ -114,20 +118,20 @@ globalThis.FormData=class {constructor(f){this.form=f;}get(k){const e=this.form.
 const save=async()=>await document.listeners.submit({target:form,preventDefault(){}});
 resetForm();form.elements.amount_salary.value='5000';await save();
 let decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,2);
-resetForm();form.elements.amount_prime.value='400';form.elements.note_prime.value='Primă proiect';await save();
-decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,3);assert.equal(decoded.find(d=>d.month===3&&d.type==='salary').value,5000);assert.equal(decoded.find(d=>d.month===3&&d.type==='prime').note,'Primă proiect');assert(get('main').innerHTML.includes('data-saved-kind="salary"'));
+resetForm();form.elements.amount_prime.value='400';form.elements.note_prime.value='Paște';await save();
+decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,3);assert.equal(decoded.find(d=>d.month===3&&d.type==='salary').value,5000);assert.equal(decoded.find(d=>d.month===3&&d.type==='prime').note,'Paște');assert(get('main').innerHTML.includes('data-saved-kind="salary"'));
 resetForm(4);form.elements.amount_advance.value='2000';form.elements.amount_settlement.value='3000';form.elements.amount_bonus.value='500';form.elements.note_bonus.value='Performanță <test>';await save();
 decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,6);assert.equal(decoded.filter(d=>d.month===4&&d.type==='salary').reduce((n,d)=>n+d.value,0),5000);assert.equal(decoded.find(d=>d.type==='bonus').note,'Performanță <test>');assert(!row.ciphertext.includes('Performanță'));
-const rev=row.revision;resetForm(4);form.elements.note_prime.value='Fără sumă';await save();assert.equal(row.revision,rev);resetForm(4);await save();assert.equal(row.revision,rev);
+const rev=row.revision;resetForm(4);form.elements.note_prime.value='Crăciun';await save();assert.equal(row.revision,rev);resetForm(4);await save();assert.equal(row.revision,rev);
 resetForm();await action('',{tab:'history'});assert(get('main').innerHTML.includes('Tranzacții · 6'));assert(get('main').innerHTML.includes('Performanță &lt;test&gt;'));
 const historyActions=Array.from(get('main').innerHTML.matchAll(/<td><div class="row-actions">([^<]*(?:<button[^>]+>[^<]+<\/button>){2})<\/div><\/td>/g));
 assert.equal(historyActions.length,6);
 for(const [,actions] of historyActions){
  assert.match(actions,/data-edit="([^"]+)">Modifică<\/button><button[^>]+data-delete="\1">Șterge<\/button>/);
 }
-const primeId=decoded.find(d=>d.type==='prime').id;await action('',{edit:primeId});assert(get('main').innerHTML.includes('Modifică venit'));assert(get('main').innerHTML.includes('Primă proiect'));
-form.dataset.mode='edit';form.elements={year:{value:'2006'},month:{value:'3'},type:{value:'prime'},value:{value:'450'},note:{value:'Updated'}};await save();
-decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,6);assert.equal(decoded.find(d=>d.id===primeId).value,450);assert.equal(decoded.find(d=>d.month===3&&d.type==='salary').value,5000);assert(get('main').innerHTML.includes('Tranzacții · 6'));
+const primeId=decoded.find(d=>d.type==='prime').id;await action('',{edit:primeId});assert(get('main').innerHTML.includes('Modifică venit'));assert(get('main').innerHTML.includes('Paște'));
+form.dataset.mode='edit';form.elements={year:{value:'2006'},month:{value:'3'},type:{value:'prime'},value:{value:'450'},note_prime:{value:'Altele'}};await save();
+decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,6);assert.equal(decoded.find(d=>d.id===primeId).value,450);assert.equal(decoded.find(d=>d.id===primeId).note,'Altele');assert.equal(decoded.find(d=>d.month===3&&d.type==='salary').value,5000);assert(get('main').innerHTML.includes('Tranzacții · 6'));
 console.log('PASS: independent sequential April salary and prime, batch May, encrypted notes, blank and invalid input, targeted edit preserves other records, month totals and history.');
 
 await action('',{tab:'add'});resetForm(4);form.elements.amount_other.value='90';forceConflict=true;
@@ -156,3 +160,39 @@ console.log('PASS: mobile keyboard focus, resize, switching fields, dismissal wi
 mobileMedia.matches=false;focus(keyboardField);resize(520);assert(!root.classList.contains('keyboard-open'),'desktop input must not hide menu');document.activeElement=null;resize(844);
 mobileMedia.matches=true;resize(620);assert(!root.classList.contains('keyboard-open'),'non-input viewport resizing must not hide menu');resize(844);
 console.log('PASS: desktop navigation unchanged and viewport resizing without input does not hide navigation.');
+
+// Draw and click the same chart code used by Acasă and Analiză.
+const wrap={dataset:{},scrollWidth:1100,clientWidth:390,scrollLeft:0};
+const highlight=[];
+const canvasContext=new Proxy({
+ fillRect(x){highlight.push(x);}
+},{get(target,key){return target[key]??(()=>{});}});
+const canvas={
+ clientWidth:1100,clientHeight:335,
+ getContext:()=>canvasContext,
+ getBoundingClientRect:()=>({left:17}),
+ closest:()=>wrap
+};
+document.getElementById=id=>id==='career'?canvas:null;
+globalThis.getComputedStyle=()=>({getPropertyValue:()=>'#555555'});
+globalThis.requestAnimationFrame=draw=>draw();
+await action('',{tab:'home'});
+const detail=get('careerDetail'),initialHighlight=highlight.at(-1);
+assert.match(detail.innerHTML,/^<b>2006<\/b>/);
+const slot=(canvas.clientWidth-49-12)/(new Date().getFullYear()-2006+1);
+const clickYear=y=>canvas.onclick({clientX:17+49+slot*(y-2006+.5)});
+clickYear(2008);
+assert.match(detail.innerHTML,/^<b>2008<\/b>/);
+assert.equal(get('careerSalaryYear').textContent,'Salariu 2008');
+assert(highlight.at(-1)>initialHighlight);
+canvas.onpointermove?.({pointerType:'mouse',clientX:17+49+slot/2});
+canvas.onpointerleave?.();
+assert.match(detail.innerHTML,/^<b>2008<\/b>/);
+window.listeners.resize();
+assert.match(detail.innerHTML,/^<b>2008<\/b>/);
+await action('',{tab:'analysis'});
+assert.match(detail.innerHTML,/^<b>2008<\/b>/);
+clickYear(2006);
+assert.match(detail.innerHTML,/^<b>2006<\/b>/);
+assert.equal(highlight.at(-1),initialHighlight);
+console.log('PASS: year selection and chart details survive pointer movement, resize and tab changes.');
