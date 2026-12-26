@@ -19,7 +19,7 @@ export function valid(records){
  const types=['salary','prime','bonus','vouchers','other'];
  if(!Array.isArray(records)||records.length>25000)throw Error('Arhiva nu are formatul acceptat.');
  const ids=new Set();
- for(const r of records){if(!r||typeof r.id!=='string'||!/^[-0-9a-f]{36}$/i.test(r.id)||ids.has(r.id)||!Number.isInteger(r.year)||r.year<2006||r.year>2100||!Number.isInteger(r.month)||r.month<0||r.month>11||!types.includes(r.type)||!Number.isFinite(r.value)||r.value<=0||r.value>1e10||Math.abs(r.value*100-Math.round(r.value*100))>0.001)throw Error('Înregistrare invalidă.');ids.add(r.id);}
+ for(const r of records){if(!r||typeof r.id!=='string'||!/^[-0-9a-f]{36}$/i.test(r.id)||ids.has(r.id)||!Number.isInteger(r.year)||r.year<2006||r.year>2100||!Number.isInteger(r.month)||r.month<0||r.month>11||!types.includes(r.type)||!Number.isFinite(r.value)||r.value<=0||r.value>1e10||Math.abs(r.value*100-Math.round(r.value*100))>0.001)throw Error('Înregistrare invalidă.');if(r.salaryPart!==undefined&&(r.type!=='salary'||!['advance','settlement'].includes(r.salaryPart)))throw Error('Tip de salariu invalid.');if(r.note!==undefined&&(!['prime','bonus'].includes(r.type)||typeof r.note!=='string'||r.note.length>300))throw Error('Descriere invalidă.');ids.add(r.id);}
  return records;
 }
 export async function open(key,uid,row){
