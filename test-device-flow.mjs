@@ -5,7 +5,7 @@ const uid='fictional-test-owner',email='fictional@example.invalid';
 let accountPassword='fictional-account-secret-83!',archivePassword='fictional-archive-passphrase-42!',salt=random(16);
 const records=[{id:crypto.randomUUID(),year:2006,month:0,type:'salary',value:1234.56}];
 let row={user_id:uid,crypto_version:1,revision:1,salt:b64(salt),...await seal(await derive(archivePassword,salt),uid,1,records)};
-let forceConflict=false,authenticated=false,remoteVersion='1.1.1',versionChecks=0,reads=0,reloads=0;
+let forceConflict=false,authenticated=false,remoteVersion='1.1.2',versionChecks=0,reads=0,reloads=0;
 globalThis.fetch=async (url,options)=>{
  const reply=(value,status=200)=>new Response(status===204?null:JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  if(String(url).includes('myincome-version-check')){versionChecks++;return new Response('<meta name="app-version" content="'+remoteVersion+'">',{status:200});}
@@ -21,13 +21,13 @@ globalThis.fetch=async (url,options)=>{
 const storage=new Map();
 globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
 function node(){
- return {hidden:false,value:'',checked:false,disabled:false,required:false,open:false,children:[],dataset:{},style:{setProperty(){}},classList:{add(){},remove(){},toggle(){}},attributes:{},setAttribute(name,value){this.attributes[name]=value;},getAttribute(name){return this.attributes[name]??null;},listeners:{},addEventListener(k,f){this.listeners[k]=f;},querySelector(){return node()},querySelectorAll(){return []},getAnimations(){return []},replaceChildren(){this.innerHTML=''},blur(){},close(){this.open=false},showModal(){this.open=true}};
+ return {hidden:false,value:'',checked:false,disabled:false,required:false,open:false,children:[],dataset:{},style:{setProperty(){}},classList:{items:new Set(),add(k){this.items.add(k)},remove(k){this.items.delete(k)},toggle(k,on){if(on)this.items.add(k);else this.items.delete(k)},contains(k){return this.items.has(k)}},attributes:{},setAttribute(name,value){this.attributes[name]=value;},getAttribute(name){return this.attributes[name]??null;},listeners:{},addEventListener(k,f){this.listeners[k]=f;},querySelector(){return node()},querySelectorAll(){return []},getAnimations(){return []},replaceChildren(){this.innerHTML=''},blur(){},close(){this.open=false},showModal(){this.open=true}};
 }
 const elements=new Map(),select=s=>{if(!elements.has(s))elements.set(s,node());return elements.get(s)};
 globalThis.document={documentElement:node(),querySelector:select,querySelectorAll:()=>[],getElementById:()=>null,listeners:{},addEventListener(k,f){this.listeners[k]=f;}};
-globalThis.window={listeners:{},addEventListener(k,f){this.listeners[k]=f;},scrollTo(){},scrollY:0};
+globalThis.window={listeners:{},addEventListener(k,f){this.listeners[k]=f;},scrollTo(){},scrollY:0,innerHeight:844,innerWidth:390,visualViewport:{height:844,width:390,offsetTop:0,scale:1,listeners:{},addEventListener(k,f){(this.listeners[k]??=[]).push(f)}}};
 globalThis.location={href:'https://mock.invalid/myincome/',reload(){reloads++;}};
-globalThis.matchMedia=()=>({matches:true});globalThis.requestAnimationFrame=()=>0;
+const mobileMedia={matches:true};globalThis.matchMedia=q=>q.includes('pointer:coarse')?mobileMedia:{matches:true};globalThis.requestAnimationFrame=()=>0;
 globalThis.confirm=()=>true;globalThis.setInterval=()=>0;
 await import('./app.mjs');
 const get=id=>select('#'+id),submit=()=>get('unlock').listeners.submit({preventDefault(){}});
@@ -61,10 +61,10 @@ await touch(0,40);assert.equal(reads,beforeReads);assert.equal(versionChecks,bef
 await touch(110,25);assert.equal(reads,beforeReads);assert.equal(versionChecks,beforeVersions);
 await touch(0,110);assert.equal(reads,beforeReads+1);assert.equal(versionChecks,beforeVersions+1);assert.equal(get('pullIndicator').hidden,true);open();
 lock();let card=select('#lockscreen .lockcard');card.scrollHeight=300;card.clientHeight=300;card.scrollTop=0;let move=await touch(0,110);assert.equal(move.prevented,true);assert.equal(reads,beforeReads+1);locked();
-accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion='1.1.2';await touch(0,110);assert.equal(reloads,1);locked();
+accountPassword='updated-account-secret-93!';await login();await archive(archivePassword,false);open();remoteVersion='1.1.3';await touch(0,110);assert.equal(reloads,1);locked();
 console.log('PASS: pull threshold, horizontal gesture isolation, data and version refresh, locked screen no overscroll, and version-update reload');
 
-remoteVersion='1.1.1';
+remoteVersion='1.1.2';
 globalThis.PublicKeyCredential=class {};
 const prfSecret=random(32),credId=random(32);
 let bioCreateCalls=0,bioGetCalls=0,wrongCredential=false,bioCancelled=false,unsupportedPrf=false;
@@ -124,3 +124,26 @@ console.log('PASS: independent sequential April salary and prime, batch May, enc
 await action('',{tab:'add'});resetForm(4);form.elements.amount_other.value='90';forceConflict=true;
 const beforeConflict=row.revision;await save();assert.equal(row.revision,beforeConflict);assert.equal(form.elements.amount_other.value,'90');assert(get('toast').textContent.includes('alt dispozitiv'));
 forceConflict=false;await save();decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,7);assert.equal(decoded.find(d=>d.type==='other').value,90);console.log('PASS: revision conflict rejects overwrite and preserves unsaved input for retry.');
+
+// Simulate an iPhone software keyboard, focus transfers and dismissal without blur.
+const root=document.documentElement;
+const keyboardField={matches:()=>true};
+function focus(el){document.activeElement=el;document.listeners.focusin({target:el});}
+function resize(h,w=390){window.visualViewport.height=h;window.visualViewport.width=w;window.visualViewport.listeners.resize.forEach(f=>f());}
+assert(!root.classList.contains('keyboard-open'));
+focus(keyboardField);assert(root.classList.contains('keyboard-open'));
+resize(520);assert(root.classList.contains('keyboard-open'));
+focus({matches:()=>true});assert(root.classList.contains('keyboard-open'));
+resize(844);assert(!root.classList.contains('keyboard-open'),'keyboard dismissed, input still focused');
+focus(keyboardField);resize(520);document.activeElement=null;document.listeners.focusout();await new Promise(r=>setTimeout(r,5));assert(root.classList.contains('keyboard-open'),'stay hidden during keyboard closing');
+resize(844);assert(!root.classList.contains('keyboard-open'));
+const mainHtml=get('main').innerHTML;
+for(const kind of ['prime','bonus']){
+ const i=mainHtml.indexOf('name="amount_'+kind+'"'),j=mainHtml.indexOf('name="note_'+kind+'"'),k=mainHtml.indexOf('data-saved-kind="'+kind+'"');
+ assert(i>=0&&i<j&&j<k,'saved indicator must follow aligned amount and description controls');
+}
+console.log('PASS: mobile keyboard focus, resize, switching fields, dismissal with or without blur, and saved indicator after reward descriptions.');
+
+mobileMedia.matches=false;focus(keyboardField);resize(520);assert(!root.classList.contains('keyboard-open'),'desktop input must not hide menu');document.activeElement=null;resize(844);
+mobileMedia.matches=true;resize(620);assert(!root.classList.contains('keyboard-open'),'non-input viewport resizing must not hide menu');resize(844);
+console.log('PASS: desktop navigation unchanged and viewport resizing without input does not hide navigation.');
