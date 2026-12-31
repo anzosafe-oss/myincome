@@ -24,8 +24,10 @@ globalThis.fetch=async (url,options)=>{
 };
 const storage=new Map();
 globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
+let programmaticFocusCalls=0,programmaticBlurCalls=0;
 function node(){
- return {hidden:false,value:'',checked:false,disabled:false,required:false,open:false,children:[],dataset:{},style:{setProperty(){}},classList:{items:new Set(),add(k){this.items.add(k)},remove(k){this.items.delete(k)},toggle(k,on){if(on)this.items.add(k);else this.items.delete(k)},contains(k){return this.items.has(k)}},attributes:{},setAttribute(name,value){this.attributes[name]=value;},getAttribute(name){return this.attributes[name]??null;},listeners:{},addEventListener(k,f){this.listeners[k]=f;},querySelector(){return node()},querySelectorAll(){return []},getAnimations(){return []},replaceChildren(){this.innerHTML=''},blur(){},close(){this.open=false},showModal(){this.open=true}};
+ let html='';
+ return {htmlWrites:0,get innerHTML(){return html},set innerHTML(value){html=value;this.htmlWrites++},focus(){programmaticFocusCalls++},hidden:false,value:'',checked:false,disabled:false,required:false,open:false,children:[],dataset:{},style:{setProperty(){}},classList:{items:new Set(),add(k){this.items.add(k)},remove(k){this.items.delete(k)},toggle(k,on){if(on)this.items.add(k);else this.items.delete(k)},contains(k){return this.items.has(k)}},attributes:{},setAttribute(name,value){this.attributes[name]=value;},getAttribute(name){return this.attributes[name]??null;},listeners:{},addEventListener(k,f){this.listeners[k]=f;},querySelector(){return node()},querySelectorAll(){return []},getAnimations(){return []},replaceChildren(){this.innerHTML=''},blur(){programmaticBlurCalls++},close(){this.open=false},showModal(){this.open=true}};
 }
 const elements=new Map(),select=s=>{if(!elements.has(s))elements.set(s,node());return elements.get(s)};
 globalThis.document={documentElement:node(),querySelector:select,querySelectorAll:()=>[],getElementById:()=>null,listeners:{},addEventListener(k,f){this.listeners[k]=f;}};
@@ -126,26 +128,54 @@ const rev=row.revision;resetForm(4);form.elements.note_prime.value='Crăciun';aw
 resetForm();await action('',{tab:'history'});assert(get('main').innerHTML.includes('Tranzacții · 6'));assert(get('main').innerHTML.includes('Performanță &lt;test&gt;'));
 const historyActions=Array.from(get('main').innerHTML.matchAll(/<div class="row-actions">([^<]*(?:<button[^>]+>[^<]+<\/button>){2})<\/div><\/li>/g));
 assert.equal(historyActions.length,6);
-const filter=(id,value)=>document.listeners.change({target:{id,value}});
+// Simulate the native change on the original control. A delegated handler must
+// neither rebuild the screen nor programmatically focus/blur it or refresh.
+const stableDropdown=(id,value,formRef=null,name='')=>{
+ const control=get(id);Object.assign(control,{id,value,name,form:formRef});
+ const main=get('main'),before=[main.htmlWrites,programmaticFocusCalls,programmaticBlurCalls,reads,versionChecks,reloads];
+ const html=main.innerHTML;
+ document.listeners.change({target:control});
+ assert.deepEqual([main.htmlWrites,programmaticFocusCalls,programmaticBlurCalls,reads,versionChecks,reloads],before,'Dropdown must not remount screen, refocus, blur, sync or reload: '+id);
+ assert.equal(get(id),control);
+ assert.equal(main.innerHTML,html);
+ assert.equal(control.value,value);
+};
+const filter=(id,value)=>stableDropdown(id,value);
+
 const formatted=value=>new Intl.NumberFormat('ro-RO',{maximumFractionDigits:2}).format(value);
-const assertTotal=(value,count)=>{const html=get('main').innerHTML;assert(html.includes('id="historyTotal">'+formatted(value)+' <small>RON</small>'),html.slice(0,1200));assert(html.includes('Tranzacții · '+count));};
+const assertTotal=(value,count,source='main')=>{const html=get(source).innerHTML;assert(html.includes('id="historyTotal">'+formatted(value)+' <small>RON</small>'),html.slice(0,1200));assert(html.includes('Tranzacții · '+count));};
 assertTotal(12134.56,6);
+const filteredTotal=(value,count)=>assertTotal(value,count,'historyResults');
+assert(get('main').innerHTML.indexOf('id="historyType"')<get('main').innerHTML.indexOf('id="historyResults"'));
+assert(get('main').innerHTML.indexOf('id="year"')<get('main').innerHTML.indexOf('id="historyResults"'));
 for(const [kind,value,count] of [['bonus',500,1],['prime',400,1],['salary',11234.56,4],['advance',2000,1],['settlement',3000,1],['vouchers',0,0],['other',0,0],['all',12134.56,6]]){
- filter('historyType',kind);assertTotal(value,count);
+ filter('historyType',kind);filteredTotal(value,count);
 }
-filter('historyType','bonus');filter('year','2007');assertTotal(0,0);filter('year','2006');assertTotal(500,1);
-filter('historyType','all');assertTotal(12134.56,6);
+filter('historyType','bonus');filter('year','2007');filteredTotal(0,0);assert(get('historyResults').innerHTML.includes('Nu există venituri'));filter('year','2006');filteredTotal(500,1);
+filter('historyType','all');filteredTotal(12134.56,6);
 
 for(const [,actions] of historyActions){
  assert.match(actions,/data-edit="([^"]+)">Modifică<\/button><button[^>]+data-delete="\1">Șterge<\/button>/);
 }
 const primeId=decoded.find(d=>d.type==='prime').id;await action('',{edit:primeId});assert(get('main').innerHTML.includes('Modifică venit'));assert(get('main').innerHTML.includes('Paște'));
+form.dataset.mode='edit';form.elements={year:{value:'2006'},month:{value:'3'},type:{value:'bonus'},value:{value:'400'},note:{value:'draft'}};
+stableDropdown('incomeYear','2007',form,'year');stableDropdown('incomeMonth','4',form,'month');assert.equal(form.elements.value.value,'400');
+stableDropdown('incomeType','bonus',form,'type');assert.equal(get('incomeNoteField').hidden,false);assert.equal(get('primeOccasionField').hidden,true);
+form.elements.type.value='prime';stableDropdown('incomeType','prime',form,'type');assert.equal(get('incomeNoteField').hidden,true);assert.equal(get('primeOccasionField').hidden,false);
+stableDropdown('incomePrimeOccasion','Crăciun',form,'note_prime');assert.equal(form.elements.value.value,'400');
+form.elements.type.value='advance';stableDropdown('incomeType','advance',form,'type');assert.equal(get('salaryPartHint').hidden,false);
+
 form.dataset.mode='edit';form.elements={year:{value:'2006'},month:{value:'3'},type:{value:'prime'},value:{value:'450'},note_prime:{value:'Altele'}};await save();
-decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,6);assert.equal(decoded.find(d=>d.id===primeId).value,450);assert.equal(decoded.find(d=>d.id===primeId).note,'Altele');assert.equal(decoded.find(d=>d.month===3&&d.type==='salary').value,5000);assert(get('main').innerHTML.includes('Tranzacții · 6'));assertTotal(12184.56,6);filter('historyType','prime');assertTotal(450,1);filter('historyType','all');
+decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,6);assert.equal(decoded.find(d=>d.id===primeId).value,450);assert.equal(decoded.find(d=>d.id===primeId).note,'Altele');assert.equal(decoded.find(d=>d.month===3&&d.type==='salary').value,5000);assert(get('main').innerHTML.includes('Tranzacții · 6'));assertTotal(12184.56,6);filter('historyType','prime');filteredTotal(450,1);filter('historyType','all');
 console.log('PASS: filtered totals reflect category, year, split salary, empty results, decimal amounts and edits.');
 console.log('PASS: independent sequential April salary and prime, batch May, encrypted notes, blank and invalid input, targeted edit preserves other records, month totals and history.');
 
-await action('',{tab:'add'});resetForm(4);form.elements.amount_other.value='90';forceConflict=true;
+await action('',{tab:'add'});resetForm(4);form.elements.amount_other.value='90';
+form.elements.year.value='2007';stableDropdown('incomeYear','2007',form,'year');assert.equal(get('savedMonthTotal').textContent,'0 RON');
+form.elements.year.value='2006';stableDropdown('incomeYear','2006',form,'year');assert.equal(get('savedMonthTotal').textContent,'5.500 RON');
+form.elements.month.value='3';stableDropdown('incomeMonth','3',form,'month');assert.equal(get('savedMonthTotal').textContent,'5.450 RON');
+form.elements.note_prime.value='Paște';stableDropdown('incomePrimeOccasion','Paște',form,'note_prime');assert.equal(form.elements.amount_other.value,'90');
+resetForm(4);form.elements.amount_other.value='90';forceConflict=true;
 const beforeConflict=row.revision;await save();assert.equal(row.revision,beforeConflict);assert.equal(form.elements.amount_other.value,'90');assert(get('toast').textContent.includes('alt dispozitiv'));
 forceConflict=false;await save();decoded=await openVault(await derive(archivePassword,unb64(row.salt)),uid,row);assert.equal(decoded.length,7);assert.equal(decoded.find(d=>d.type==='other').value,90);console.log('PASS: revision conflict rejects overwrite and preserves unsaved input for retry.');
 
@@ -207,9 +237,19 @@ clickYear(2006);
 assert.match(detail.innerHTML,/^<b>2006<\/b>/);
 assert.equal(highlight.at(-1),initialHighlight);
 console.log('PASS: year selection and chart details survive pointer movement, resize and tab changes.');
+const comparisonCanvas={...canvas,nextElementSibling:{hidden:false,style:{}}};
+document.getElementById=id=>id==='career'?canvas:id==='compare'?comparisonCanvas:null;
+stableDropdown('compareYear','2007');assert.match(get('compareLegend').innerHTML,/>2006<.*>2007</);assert.equal(comparisonCanvas.nextElementSibling.hidden,true);
+stableDropdown('year','2008');assert.match(get('compareLegend').innerHTML,/>2008<.*>2007</);assert.match(get('analysisCareer').innerHTML,/Evoluția salariului/);
+stableDropdown('year','2006');assert.match(get('compareLegend').innerHTML,/>2006<.*>2007</);
+await action('',{tab:'home'});stableDropdown('year','2007');assert(get('dashboardResults').innerHTML.includes('2007 · RON'));assert(get('dashboardResults').innerHTML.includes('2007 · categorii'));
+stableDropdown('year','2006');assert(get('dashboardResults').innerHTML.includes('2006 · RON'));
+assert(get('main').innerHTML.indexOf('id="year"')<get('main').innerHTML.indexOf('id="dashboardResults"'));
+console.log('PASS: all native dropdowns preserve their parent view, focus, pending input, selected value and synchronous results without network refresh or reload.');
+
 
 // The total must update from the exact list after a successful deletion.
-await action('',{tab:'history'});filter('historyType','bonus');assertTotal(500,1);
+await action('',{tab:'history'});filter('historyType','bonus');filteredTotal(500,1);
 const bonusId=decoded.find(d=>d.type==='bonus').id;await action('',{delete:bonusId});assertTotal(0,0);
-filter('historyType','all');assertTotal(11774.56,6);
+filter('historyType','all');filteredTotal(11774.56,6);
 console.log('PASS: history totals update after deleting a filtered record.');
