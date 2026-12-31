@@ -9,6 +9,19 @@ let row={user_id:uid,crypto_version:1,revision:1,salt:b64(salt),...await seal(aw
 const indexHtml=readFileSync(new URL('./index.html',import.meta.url),'utf8');
 const appVersion=indexHtml.match(/<meta name="app-version" content="([^"]+)">/)[1];
 const [major,minor,patch]=appVersion.split('.').map(Number);
+// Regression: focusing a native select must not reset or transition its chevron image.
+const css=indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const selectFocusRules=[...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([,selector])=>/select(?:[^,]*):focus(?:-visible)?/.test(selector));
+assert(selectFocusRules.length>0);
+for(const [,selector,body] of selectFocusRules){
+ assert(!/(?:^|;)\s*background\s*:/.test(body),'Focus must not reset the dropdown background image: '+selector);
+ assert(!/transition\s*:[^;]*\bbackground\s+[.\d]/.test(body),'Animate background-color only');
+}
+assert(/\.select\{[^}]*background-image:linear-gradient/.test(css));
+assert(/#addform select\{[^}]*background-image:linear-gradient/.test(css));
+assert(indexHtml.includes('id="authStage"'));
+console.log('PASS: dropdown chevron remains defined during focus; login stage is isolated.');
+
 let forceConflict=false,authenticated=false,remoteVersion=appVersion,versionChecks=0,reads=0,reloads=0;
 globalThis.fetch=async (url,options)=>{
  const reply=(value,status=200)=>new Response(status===204?null:JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
@@ -33,7 +46,7 @@ const elements=new Map(),select=s=>{if(!elements.has(s))elements.set(s,node());r
 globalThis.document={documentElement:node(),querySelector:select,querySelectorAll:()=>[],getElementById:()=>null,listeners:{},addEventListener(k,f){this.listeners[k]=f;}};
 globalThis.window={listeners:{},addEventListener(k,f){this.listeners[k]=f;},scrollTo(){},scrollY:0,innerHeight:844,innerWidth:390,visualViewport:{height:844,width:390,offsetTop:0,scale:1,listeners:{},addEventListener(k,f){(this.listeners[k]??=[]).push(f)}}};
 globalThis.location={href:'https://mock.invalid/myincome/',reload(){reloads++;}};
-const mobileMedia={matches:true};globalThis.matchMedia=q=>q.includes('pointer:coarse')?mobileMedia:{matches:true};globalThis.requestAnimationFrame=()=>0;
+const mobileMedia={matches:true};let reduceMotion=true;globalThis.matchMedia=q=>q.includes('pointer:coarse')?mobileMedia:{matches:q.includes('prefers-reduced-motion')?reduceMotion:true};globalThis.requestAnimationFrame=()=>0;
 globalThis.confirm=()=>true;globalThis.setInterval=()=>0;
 await import('./app.mjs');
 const get=id=>select('#'+id),submit=()=>get('unlock').listeners.submit({preventDefault(){}});
@@ -100,6 +113,56 @@ wrongCredential=true;await clickBio();locked();wrongCredential=false;
 await clickBio();open();await click('forgetBio');assert(!storage.has(bioKey));
 lock();await login();locked();unsupportedPrf=true;await clickBio();locked();assert(!storage.has(bioKey));await archive(archivePassword,false);open();
 console.log('PASS: mocked WebAuthn PRF enrolment, required UV, cancellation, wrong credential, password-only fallback, account authentication gate, no raw secret in storage, and removal.');
+// Verify the full animated password-to-password handoff, including a busy Face ID
+// boundary, cancellation, no automatic focus, and no display of unlocked data early.
+const motions=[];
+const stage=get('authStage'),loginCard=get('unlock');
+loginCard.getBoundingClientRect=()=>({height:get('vaultFields').hidden?420:610});
+function controlledMotion(target,frames,options){
+ let resolve,reject,pending=true;
+ const finished=new Promise((yes,no)=>{resolve=yes;reject=no;});
+ const entry={target,frames,options,finished,finish(){if(pending){pending=false;resolve();}},cancel(){if(pending){pending=false;reject(new Error('animation cancelled'));}}};
+ motions.push(entry);return entry;
+}
+stage.animate=(frames,options)=>controlledMotion('stage',frames,options);
+loginCard.animate=(frames,options)=>controlledMotion('card',frames,options);
+const waitMotion=async(n)=>{for(let i=0;i<300&&motions.length<n;i++)await new Promise(r=>setTimeout(r,10));assert.equal(motions.length,n,'Expected animation phase '+n);};
+lock();reduceMotion=false;
+const focusBefore=programmaticFocusCalls;
+const stagedLogin=login();
+await waitMotion(1);locked();
+assert.equal(get('authFields').hidden,false);assert.equal(get('vaultFields').hidden,true);
+assert.equal(get('accountPassword').value,'');assert.equal(get('unlockButton').disabled,true);
+assert.equal(get('unlockButton').classList.contains('auth-working'),true);
+const beforeDuplicate=reads;await submit();assert.equal(reads,beforeDuplicate);
+assert.equal(motions[0].target,'stage');assert.equal(motions[0].frames[1].opacity,0);
+motions[0].finish();
+await waitMotion(3);
+assert.equal(get('authFields').hidden,true);assert.equal(get('vaultFields').hidden,false);
+assert.equal(get('unlockButton').disabled,true);assert.equal(motions[1].frames[0].opacity,0);
+assert.deepEqual(motions[2].frames,[{height:'420px'},{height:'610px'}]);
+motions[1].finish();motions[2].finish();await stagedLogin;
+assert.equal(get('unlockButton').disabled,false);assert.equal(get('unlockButton').textContent,'Deblochează arhiva');
+assert.equal(get('unlockButton').classList.contains('auth-working'),false);
+assert.equal(programmaticFocusCalls,focusBefore);
+const stagedArchive=archive(archivePassword,false);
+await waitMotion(4);locked();assert.equal(get('lockscreen').hidden,false);assert.equal(get('password').value,'');
+assert.equal(get('lockscreen').inert,true);assert.equal(motions[3].target,'card');assert.equal(motions[3].frames[1].opacity,0);
+await submit();locked();motions[3].finish();await stagedArchive;
+open();assert.equal(get('lockscreen').hidden,true);assert.equal(get('app').inert,false);assert.equal(get('lockscreen').inert,false);
+assert.equal(programmaticFocusCalls,focusBefore);
+// Interrupt after the verified login has started revealing the vault stage.
+lock();motions.length=0;const aborted=login();await waitMotion(1);motions[0].finish();await waitMotion(3);
+get('cancelLogin').onclick();await aborted;locked();
+assert.equal(get('authFields').hidden,false);assert.equal(get('vaultFields').hidden,true);assert.equal(get('unlockButton').disabled,false);assert.equal(get('unlockButton').textContent,'Autentificare');
+// Browser animation failures must fall back to the same secure password flow.
+stage.animate=()=>{throw Error('animation unavailable');};loginCard.animate=()=>{throw Error('animation unavailable');};
+await login();locked();assert.equal(get('vaultFields').hidden,false);await archive(archivePassword,false);open();
+// The existing tests above exercise reduced motion, actual WebAuthn calls in a mock,
+// cancellation, invalid passwords and device authorization; leave them unchanged.
+reduceMotion=true;delete stage.animate;delete loginCard.animate;delete loginCard.getBoundingClientRect;
+console.log('PASS: animated account-to-vault change, smooth card resize, gated controls, no forced password focus, locked until final fade, cancellation and animation fallback.');
+
 // Grid math for all five positions, including border box.
 for(const outerWidth of [296,320,351,390,430,548]){
  const inner=outerWidth-2,track=(inner-12-4*4)/5,highlight=(inner-28)/5;
