@@ -20,6 +20,10 @@ for(const [,selector,body] of selectFocusRules){
 assert(/\.select\{[^}]*background-image:linear-gradient/.test(css));
 assert(/#addform select\{[^}]*background-image:linear-gradient/.test(css));
 assert(indexHtml.includes('id="authStage"'));
+assert(/select:focus\{outline:none!important;box-shadow:none\}/.test(css));
+assert(/html\.keyboard-select-nav select:focus-visible,html\.keyboard-select-nav #addform select:focus-visible\{outline:2px solid var\(--purple\)!important/.test(css));
+assert(/select\{transition:background-color \.18s ease;-webkit-tap-highlight-color:transparent\}/.test(css));
+assert(!/button:focus-visible,select:focus-visible/.test(css));
 console.log('PASS: dropdown chevron remains defined during focus; login stage is isolated.');
 
 let forceConflict=false,authenticated=false,remoteVersion=appVersion,versionChecks=0,reads=0,reloads=0;
@@ -309,6 +313,22 @@ await action('',{tab:'home'});stableDropdown('year','2007');assert(get('dashboar
 stableDropdown('year','2006');assert(get('dashboardResults').innerHTML.includes('2006 · RON'));
 assert(get('main').innerHTML.indexOf('id="year"')<get('main').innerHTML.indexOf('id="dashboardResults"'));
 console.log('PASS: all native dropdowns preserve their parent view, focus, pending input, selected value and synchronous results without network refresh or reload.');
+// Touch and mouse selections must leave the outline off; the Tab key restores
+// a visible keyboard-only focus ring without refocusing or remounting controls.
+const className='keyboard-select-nav';
+document.listeners.keydown({key:'Tab'});assert(root.classList.contains(className));
+document.listeners.pointerdown({pointerType:'touch'});assert(!root.classList.contains(className));stableDropdown('year','2007');
+assert(!root.classList.contains(className));
+document.listeners.keydown({key:'Enter'});assert(!root.classList.contains(className));
+document.listeners.keydown({key:'ArrowDown'});assert(root.classList.contains(className));
+document.listeners.touchstart({});assert(!root.classList.contains(className));
+await action('',{tab:'history'});stableDropdown('historyType','bonus');assert(!root.classList.contains(className));filteredTotal(0,0);
+stableDropdown('year','2006');filteredTotal(500,1);
+document.listeners.keydown({key:'Tab'});assert(root.classList.contains(className));
+document.listeners.pointerdown({pointerType:'mouse'});assert(!root.classList.contains(className));
+stableDropdown('historyType','all');filteredTotal(12274.56,7);
+console.log('PASS: keyboard-only select focus and immediate touch/mouse outline removal without reloading.');
+
 
 
 // The total must update from the exact list after a successful deletion.
